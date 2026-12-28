@@ -102,6 +102,25 @@ The librarian then calls `catalog_query` / `catalog_search` / `list_since`
 on each owner to federate, and follows `ref` back to the owner for full
 payloads.
 
+### Passage references (contract 0.2)
+
+A record or link can point at one passage of a large record instead of the
+whole record. `PassageRef` carries the owner's stable `passage_id` plus
+optional re-finding hints shaped like W3C Web Annotation selectors (`path`,
+`quote` = prefix/exact/suffix, `position` = start/end):
+
+```python
+ref = PassageRef(record_id="book1", passage_id="9f2c…", path="ch3/p4",
+                 quote=TextQuote(prefix="…creek in 1803 ", exact="John Smith…", suffix=" Frank…"))
+# an index card for one passage
+IndexRecord(..., record_id="book1#9f2c…", ref={"skill": "get_passage", "args": {...}, "passage": ref})
+# a link to one passage of another record
+Link(rel="backed_by", target_source="genealogy-books", target_id="book1", target_passage=ref)
+```
+
+`IndexRecord.passage_ref()` reads it back. Records and links without passage
+data (contract 0.1) are unchanged and still valid.
+
 ### Reacting to a `CatalogSpec` version bump
 
 This library has no bus dependency, so it does not subscribe to the

@@ -7,6 +7,8 @@ from librarian_lib import (
     IndexRecord,
     KnowledgeSourceDescriptor,
     Link,
+    PassageRef,
+    TextPosition,
     validate_links,
 )
 
@@ -163,3 +165,38 @@ def test_priority_facet_rejects_bool():
             project="p", source="s", record_id="r", schema_version=1,
             kind="fr", text="", updated_at=1.0, facets={"priority": True},
         )
+
+
+class TestPassageRef:
+    def _record(self, ref):
+        return IndexRecord(
+            project="p", source="s", record_id="r", schema_version=1, kind="passage", ref=ref
+        )
+
+    def test_link_passage_must_be_inside_its_target(self):
+        with pytest.raises(ValidationError, match="target_passage.record_id"):
+            Link(
+                rel="backed_by",
+                target_source="s",
+                target_id="book1",
+                target_passage=PassageRef(record_id="book2", passage_id="x"),
+            )
+
+    def test_invalid_passage_in_ref_is_rejected(self):
+        with pytest.raises(ValidationError):
+            self._record({"passage": {"record_id": "book1"}})
+        with pytest.raises(ValidationError):
+            self._record({"passage": {"record_id": "book1", "passage_id": " "}})
+
+    def test_position_end_before_start_is_rejected(self):
+        with pytest.raises(ValidationError, match="end must be >= start"):
+            TextPosition(start=10, end=5)
+
+    def test_ref_stores_passage_as_plain_json_dict(self):
+        rec = self._record({"skill": "get", "passage": PassageRef(record_id="b", passage_id="x")})
+        assert rec.ref == {"skill": "get", "passage": {"record_id": "b", "passage_id": "x"}}
+        assert rec.passage_ref() == PassageRef(record_id="b", passage_id="x")
+
+    def test_contract_01_link_dict_still_parses(self):
+        link = Link(**{"rel": "fixes", "target_source": "s", "target_id": "t", "unknown_rel": False})
+        assert link.target_passage is None

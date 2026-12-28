@@ -4,7 +4,15 @@ import warnings
 
 import pytest
 
-from librarian_lib import CatalogSpec, IndexRecord, Link, SelfCatalog
+from librarian_lib import (
+    CatalogSpec,
+    IndexRecord,
+    Link,
+    PassageRef,
+    SelfCatalog,
+    TextPosition,
+    TextQuote,
+)
 
 
 @pytest.fixture
@@ -29,6 +37,46 @@ def make_record(**overrides):
     )
     base.update(overrides)
     return IndexRecord(**base)
+
+
+class TestPassageRefs:
+    PASSAGE = PassageRef(
+        record_id="book1",
+        passage_id="9f2c0d1e",
+        path="ch3/p4",
+        quote=TextQuote(prefix="creek in 1803. ", exact="John Smith built the mill.", suffix=" Frank"),
+        position=TextPosition(start=120, end=146),
+    )
+
+    def test_passage_card_and_passage_link_roundtrip_through_get_and_query(self, catalog):
+        rec = make_record(
+            record_id="book1#9f2c0d1e",
+            kind="passage",
+            ref={"skill": "get_passage", "args": {"passage_id": "9f2c0d1e"}, "passage": self.PASSAGE},
+            links=[
+                Link(
+                    rel="backed_by",
+                    target_source="genealogy-books",
+                    target_id="book1",
+                    target_passage=self.PASSAGE,
+                )
+            ],
+        )
+        catalog.upsert(rec)
+
+        got = catalog.get("khonliang", "book1#9f2c0d1e")
+        assert got.passage_ref() == self.PASSAGE
+        assert got.links[0].target_passage == self.PASSAGE
+
+        row = catalog.query("khonliang", filters={"kind": "passage"})["rows"][0]
+        assert PassageRef.model_validate(row["ref"]["passage"]) == self.PASSAGE
+        assert Link(**row["links"][0]).target_passage == self.PASSAGE
+
+    def test_records_without_passages_are_unchanged(self, catalog):
+        catalog.upsert(make_record(links=[Link(rel="fixes", target_source="developer", target_id="bug_1")]))
+        got = catalog.get("khonliang", "fr_deadbeef")
+        assert got.passage_ref() is None
+        assert got.links[0].target_passage is None
 
 
 class TestRoundtrip:

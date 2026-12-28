@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 #: Relationship vocabulary shipped with the default spec.
 DEFAULT_REL_VOCABULARY = [
@@ -42,6 +42,51 @@ DEFAULT_ID_PATTERNS = {
 }
 
 
+class TextQuote(BaseModel):
+    """The passage text with its surrounding context (W3C TextQuoteSelector)."""
+
+    prefix: str = ""
+    exact: str
+    suffix: str = ""
+
+
+class TextPosition(BaseModel):
+    """Character offsets into the record's normalized text (W3C TextPositionSelector)."""
+
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "TextPosition":
+        if self.end < self.start:
+            raise ValueError("position end must be >= start")
+        return self
+
+
+class PassageRef(BaseModel):
+    """Points at one passage inside a record, not the whole record.
+
+    ``passage_id`` is the owner's stable passage id (ollama-khonliang
+    ``PassageStore``). ``path``, ``quote`` and ``position`` are optional
+    re-finding hints, shaped like W3C Web Annotation selectors, so a
+    reference can still be resolved, or exported as a standard annotation,
+    after the owner's text shifts.
+    """
+
+    record_id: str
+    passage_id: str
+    path: Optional[str] = None
+    quote: Optional[TextQuote] = None
+    position: Optional[TextPosition] = None
+
+    @field_validator("record_id", "passage_id")
+    @classmethod
+    def _non_empty(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("record_id and passage_id must be non-empty")
+        return v
+
+
 class Link(BaseModel):
     """Typed relationship from one index record to another record.
 
@@ -50,12 +95,23 @@ class Link(BaseModel):
     with ``unknown_rel=True`` (set by :func:`validate_links` /
     ``SelfCatalog.upsert``), never rejected — the vocabulary can grow faster
     than owners redeploy.
+
+    ``target_passage`` narrows the link to one passage of the target
+    record; its ``record_id`` must equal ``target_id``. Absent = the whole
+    record (every link written before contract 0.2).
     """
 
     rel: str
     target_source: str
     target_id: str
     unknown_rel: bool = False
+    target_passage: Optional[PassageRef] = None
+
+    @model_validator(mode="after")
+    def _passage_in_target(self) -> "Link":
+        if self.target_passage is not None and self.target_passage.record_id != self.target_id:
+            raise ValueError("target_passage.record_id must equal target_id")
+        return self
 
 
 class CatalogSpec(BaseModel):
@@ -100,7 +156,9 @@ class IndexRecord(BaseModel):
 
     Not the payload — ``text`` is embeddable summary text and ``ref`` is the
     owner callback pointer (``{"skill": ..., "args": ...}``) the librarian
-    uses to fetch the real thing.
+    uses to fetch the real thing. A card that indexes one passage of a
+    larger record carries ``ref["passage"]``, a :class:`PassageRef` stored
+    as its JSON dict; read it with :meth:`passage_ref`.
     """
 
     model_config = ConfigDict(validate_assignment=True)
@@ -149,6 +207,23 @@ class IndexRecord(BaseModel):
                 f"refresh_args must be a JSON-serializable dict ({exc})"
             ) from exc
         return v
+
+    @field_validator("ref")
+    @classmethod
+    def _ref_passage_valid(cls, v: dict[str, Any]) -> dict[str, Any]:
+        if "passage" not in v:
+            return v
+        passage = v["passage"]
+        if isinstance(passage, PassageRef):
+            passage = passage.model_dump(exclude_none=True)
+        else:
+            passage = PassageRef.model_validate(passage).model_dump(exclude_none=True)
+        return {**v, "passage": passage}
+
+    def passage_ref(self) -> Optional[PassageRef]:
+        """The :class:`PassageRef` in ``ref["passage"]``, if this card indexes a passage."""
+        passage = self.ref.get("passage")
+        return PassageRef.model_validate(passage) if passage is not None else None
 
     @field_validator("project")
     @classmethod
