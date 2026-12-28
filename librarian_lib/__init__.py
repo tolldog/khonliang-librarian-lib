@@ -17,15 +17,20 @@ from .models import (
     IndexRecord,
     KnowledgeSourceDescriptor,
     Link,
+    PassageRef,
+    TextPosition,
+    TextQuote,
     validate_links,
 )
 from .skills import CatalogSkills
 from .spec_client import SpecClient
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 #: Version of the owner<->librarian contract this library implements.
-CONTRACT_VERSION = "0.1"
+#: 0.2 adds passage references (PassageRef in IndexRecord.ref["passage"] and
+#: Link.target_passage); 0.1 records and links remain valid unchanged.
+CONTRACT_VERSION = "0.2"
 
 __all__ = [
     "CONTRACT_VERSION",
@@ -38,8 +43,11 @@ __all__ = [
     "IndexRecord",
     "KnowledgeSourceDescriptor",
     "Link",
+    "PassageRef",
     "SelfCatalog",
     "SpecClient",
+    "TextPosition",
+    "TextQuote",
     "__version__",
     "extract_mentions",
     "validate_links",
