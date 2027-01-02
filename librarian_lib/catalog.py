@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Optional, Union
@@ -93,6 +94,18 @@ _ROW_FIELDS = [
     "spec_version",
     "embedding_status",
 ]
+
+
+def fold_search_text(text: str) -> str:
+    """Fold text for catalog search, ignoring case, accents, and compatibility forms."""
+    if text.isascii():
+        return text.casefold()
+    chars = [
+        char
+        for char in unicodedata.normalize("NFKD", text)
+        if char.isascii() or unicodedata.category(char)[0] != "M"
+    ]
+    return "".join(chars).casefold()
 
 
 class SelfCatalog:
@@ -169,6 +182,9 @@ class SelfCatalog:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         try:
+            conn.create_function(
+                "fold_search_text", 1, fold_search_text, deterministic=True
+            )
             yield conn
         finally:
             conn.close()
@@ -465,8 +481,8 @@ class SelfCatalog:
         Runs vector search when all of the following hold: ``sqlite-vec``
         is importable, a ``query_vector`` is supplied (embedding the query
         text is the caller's / dispatcher's job — stub-then-swap), and
-        embedded rows exist. Otherwise degrades to a case-insensitive LIKE
-        scan over ``text``.
+        embedded rows exist. Otherwise degrades to a Unicode case- and
+        accent-insensitive LIKE scan over ``text``.
 
         Returns:
             ``{"mode": "vector" | "text_fallback", "count": int, "rows": [...]}``
@@ -525,21 +541,25 @@ class SelfCatalog:
     def _text_search(
         self, project: str, query_text: Optional[str], limit: int
     ) -> dict[str, Any]:
-        terms = [t for t in (query_text or "").split() if t]
+        terms = [
+            folded
+            for term in (query_text or "").split()
+            if (folded := fold_search_text(term))
+        ]
         if not terms:
             # An empty query matches nothing — search stays search, never
             # a listing endpoint (use query()/list_since() for listings).
             return {"mode": "text_fallback", "count": 0, "rows": []}
-        where = ["project = ?", "source = ?"]
-        params: list[Any] = [project, self.source]
-        for term in terms:
-            where.append("text LIKE ? COLLATE NOCASE")
-            params.append(f"%{term}%")
+        predicates = " AND ".join("value LIKE ?" for _ in terms)
+        # Materialize only the current row's folded text so terms share it
+        # without storing all candidates or giving up the ordered index scan.
         sql = (
-            f"SELECT * FROM records WHERE {' AND '.join(where)} "
-            f"ORDER BY updated_at DESC LIMIT ?"
+            "SELECT * FROM records WHERE project = ? AND source = ? AND ("
+            "WITH folded(value) AS MATERIALIZED (SELECT fold_search_text(records.text)) "
+            f"SELECT {predicates} FROM folded"
+            ") ORDER BY updated_at DESC LIMIT ?"
         )
-        params.append(int(limit))
+        params = (project, self.source, *(f"%{term}%" for term in terms), int(limit))
         with self._connect() as conn:
             rows = [_row_to_dict(r) for r in conn.execute(sql, params).fetchall()]
         return {"mode": "text_fallback", "count": len(rows), "rows": rows}
