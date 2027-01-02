@@ -99,10 +99,12 @@ _ROW_FIELDS = [
 def _fold_search_text(text: str) -> str:
     if text.isascii():
         return text.casefold()
-    decomposed = unicodedata.normalize("NFD", text)
-    return "".join(
-        char for char in decomposed if not unicodedata.category(char).startswith("M")
-    ).casefold()
+    chars = [
+        char
+        for char in unicodedata.normalize("NFD", text)
+        if char.isascii() or unicodedata.category(char)[0] != "M"
+    ]
+    return "".join(chars).casefold()
 
 
 class SelfCatalog:
@@ -179,7 +181,9 @@ class SelfCatalog:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         try:
-            conn.create_function("fold_search_text", 1, _fold_search_text, deterministic=True)
+            conn.create_function(
+                "fold_search_text", 1, _fold_search_text, deterministic=True
+            )
             yield conn
         finally:
             conn.close()
