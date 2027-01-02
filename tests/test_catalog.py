@@ -609,6 +609,29 @@ class TestSearchAndSync:
         assert res["count"] == 1
         assert res["rows"][0]["record_id"] == "r1"
 
+    @pytest.mark.parametrize(
+        ("stored", "query"),
+        [
+            ("SCHÜNEMANN", "Schünemann"),
+            ("Schünemann", "Schunemann"),
+            ("Straße", "STRASSE"),
+            ("STRASSE", "straße"),
+            ("Cafe\u0301 Åse", "CAFÉ ase"),
+        ],
+    )
+    def test_text_fallback_folds_case_and_accents(self, catalog, stored, query):
+        catalog.upsert(make_record(text=f"Birth record for {stored}."))
+        res = catalog.search("khonliang", query)
+        assert [r["text"] for r in res["rows"]] == [f"Birth record for {stored}."]
+
+    def test_text_fallback_filters_all_terms_before_ordered_limit(self, catalog):
+        catalog.upsert(make_record(record_id="old", text="Straße, Müller", updated_at=1))
+        catalog.upsert(make_record(record_id="match", text="MÜLLER STRASSE", updated_at=2))
+        catalog.upsert(make_record(record_id="new", text="Müller", updated_at=3))
+
+        res = catalog.search("khonliang", "strasse m_ller", limit=1)
+        assert [r["record_id"] for r in res["rows"]] == ["match"]
+
     def test_search_scoped_to_project(self, catalog):
         catalog.upsert(make_record(project="proj_a", record_id="r1", text="same words"))
         catalog.upsert(make_record(project="proj_b", record_id="r2", text="same words"))
@@ -779,7 +802,7 @@ class TestReviewRound3Fixes:
             project="khonliang", source="s", record_id="r1", schema_version=1,
             kind="fr", text="some text", updated_at=1.0,
         ))
-        for q in ("", "   ", None):
+        for q in ("", "   ", "\u0301", None):
             res = catalog.search("khonliang", q)
             assert res["count"] == 0 and res["rows"] == []
 

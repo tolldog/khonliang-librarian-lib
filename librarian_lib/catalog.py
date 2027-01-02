@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Optional, Union
@@ -93,6 +94,15 @@ _ROW_FIELDS = [
     "spec_version",
     "embedding_status",
 ]
+
+
+def _fold_search_text(text: str) -> str:
+    if text.isascii():
+        return text.casefold()
+    decomposed = unicodedata.normalize("NFD", text)
+    return "".join(
+        char for char in decomposed if not unicodedata.category(char).startswith("M")
+    ).casefold()
 
 
 class SelfCatalog:
@@ -169,6 +179,7 @@ class SelfCatalog:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         try:
+            conn.create_function("fold_search_text", 1, _fold_search_text, deterministic=True)
             yield conn
         finally:
             conn.close()
@@ -465,8 +476,8 @@ class SelfCatalog:
         Runs vector search when all of the following hold: ``sqlite-vec``
         is importable, a ``query_vector`` is supplied (embedding the query
         text is the caller's / dispatcher's job — stub-then-swap), and
-        embedded rows exist. Otherwise degrades to a case-insensitive LIKE
-        scan over ``text``.
+        embedded rows exist. Otherwise degrades to a Unicode case- and
+        accent-insensitive LIKE scan over ``text``.
 
         Returns:
             ``{"mode": "vector" | "text_fallback", "count": int, "rows": [...]}``
@@ -525,7 +536,11 @@ class SelfCatalog:
     def _text_search(
         self, project: str, query_text: Optional[str], limit: int
     ) -> dict[str, Any]:
-        terms = [t for t in (query_text or "").split() if t]
+        terms = [
+            folded
+            for term in (query_text or "").split()
+            if (folded := _fold_search_text(term))
+        ]
         if not terms:
             # An empty query matches nothing — search stays search, never
             # a listing endpoint (use query()/list_since() for listings).
@@ -533,7 +548,7 @@ class SelfCatalog:
         where = ["project = ?", "source = ?"]
         params: list[Any] = [project, self.source]
         for term in terms:
-            where.append("text LIKE ? COLLATE NOCASE")
+            where.append("fold_search_text(text) LIKE ?")
             params.append(f"%{term}%")
         sql = (
             f"SELECT * FROM records WHERE {' AND '.join(where)} "
