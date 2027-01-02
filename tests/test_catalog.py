@@ -617,6 +617,8 @@ class TestSearchAndSync:
             ("Straße", "STRASSE"),
             ("STRASSE", "straße"),
             ("Cafe\u0301 Åse", "CAFÉ ase"),
+            ("Ｆｕｌｌｗｉｄｔｈ oﬃce ǅakov", "Fullwidth OFFICE dzakov"),
+            ("Fullwidth office", "ＦＵＬＬＷＩＤＴＨ oﬃce"),
         ],
     )
     def test_text_fallback_folds_case_and_accents(self, catalog, stored, query):

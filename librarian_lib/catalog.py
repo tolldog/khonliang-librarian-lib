@@ -96,12 +96,13 @@ _ROW_FIELDS = [
 ]
 
 
-def _fold_search_text(text: str) -> str:
+def fold_search_text(text: str) -> str:
+    """Fold text for catalog search, ignoring case, accents, and compatibility forms."""
     if text.isascii():
         return text.casefold()
     chars = [
         char
-        for char in unicodedata.normalize("NFD", text)
+        for char in unicodedata.normalize("NFKD", text)
         if char.isascii() or unicodedata.category(char)[0] != "M"
     ]
     return "".join(chars).casefold()
@@ -182,7 +183,7 @@ class SelfCatalog:
         conn.row_factory = sqlite3.Row
         try:
             conn.create_function(
-                "fold_search_text", 1, _fold_search_text, deterministic=True
+                "fold_search_text", 1, fold_search_text, deterministic=True
             )
             yield conn
         finally:
@@ -543,22 +544,22 @@ class SelfCatalog:
         terms = [
             folded
             for term in (query_text or "").split()
-            if (folded := _fold_search_text(term))
+            if (folded := fold_search_text(term))
         ]
         if not terms:
             # An empty query matches nothing — search stays search, never
             # a listing endpoint (use query()/list_since() for listings).
             return {"mode": "text_fallback", "count": 0, "rows": []}
-        where = ["project = ?", "source = ?"]
-        params: list[Any] = [project, self.source]
-        for term in terms:
-            where.append("fold_search_text(text) LIKE ?")
-            params.append(f"%{term}%")
+        predicates = " AND ".join("value LIKE ?" for _ in terms)
+        # Materialize only the current row's folded text so terms share it
+        # without storing all candidates or giving up the ordered index scan.
         sql = (
-            f"SELECT * FROM records WHERE {' AND '.join(where)} "
-            f"ORDER BY updated_at DESC LIMIT ?"
+            "SELECT * FROM records WHERE project = ? AND source = ? AND ("
+            "WITH folded(value) AS MATERIALIZED (SELECT fold_search_text(records.text)) "
+            f"SELECT {predicates} FROM folded"
+            ") ORDER BY updated_at DESC LIMIT ?"
         )
-        params.append(int(limit))
+        params = (project, self.source, *(f"%{term}%" for term in terms), int(limit))
         with self._connect() as conn:
             rows = [_row_to_dict(r) for r in conn.execute(sql, params).fetchall()]
         return {"mode": "text_fallback", "count": len(rows), "rows": rows}

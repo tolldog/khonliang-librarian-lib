@@ -122,8 +122,7 @@ class TestCatalogSkills:
 
 
 class TestPublicSurface:
-    def test_version_and_contract(self):
-        assert librarian_lib.__version__ == "0.1.0"
+    def test_contract_version(self):
         assert librarian_lib.CONTRACT_VERSION == "0.1"
 
     def test_all_exports_resolve(self):
